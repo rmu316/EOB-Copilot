@@ -15,7 +15,9 @@ class Job(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     filename: Mapped[str] = mapped_column(String(512))
-    file_path: Mapped[str] = mapped_column(String(1024))
+    # storage_key is the opaque identifier used with Storage.get_bytes().
+    # For local storage it's a relative path; for S3 it's the object key.
+    storage_key: Mapped[str] = mapped_column(String(1024))
     mime_type: Mapped[str] = mapped_column(String(128), default="application/pdf")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(

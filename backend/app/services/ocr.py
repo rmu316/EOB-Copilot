@@ -5,14 +5,12 @@ the first pass we hand the document straight to it with the OCR prompt.
 This avoids the fragility of Tesseract on scanned EOBs and gives us
 layout-aware text out of the box.
 
-If the uploaded file is an image (PNG/JPEG), we use the same model but
-attach the page as an image block. For multi-page images we accept one
-file per page from the upload endpoint.
+Callers pass in the document bytes (fetched from Storage) so this module
+doesn't care whether the source was local disk or S3.
 """
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 from app.core.config import get_settings
 from app.prompts.ocr import OCR_SYSTEM, OCR_USER
@@ -22,10 +20,9 @@ from app.services.llm_clients import claude_json
 log = logging.getLogger(__name__)
 
 
-async def ocr_document(file_path: Path, mime_type: str) -> list[PageText]:
-    """Run multimodal OCR on a PDF or image and return per-page text."""
+async def ocr_document(data: bytes, mime_type: str) -> list[PageText]:
+    """Run multimodal OCR on a PDF or image blob and return per-page text."""
     settings = get_settings()
-    data = file_path.read_bytes()
 
     images: list[bytes] | None = None
     pdfs: list[bytes] | None = None
@@ -58,5 +55,5 @@ async def ocr_document(file_path: Path, mime_type: str) -> list[PageText]:
             )
         )
     if not pages:
-        log.warning("OCR returned zero pages for %s", file_path.name)
+        log.warning("OCR returned zero pages")
     return pages

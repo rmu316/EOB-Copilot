@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -13,6 +12,7 @@ from app.core.config import get_settings
 from app.db.models import ClaimRow, Job
 from app.db.session import SessionLocal
 from app.services.orchestrator import run_pipeline
+from app.services.storage import get_storage
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/eob", tags=["eob"])
@@ -51,25 +51,39 @@ async def upload_eob(
         )
 
     job_id = uuid.uuid4().hex
-    dest = settings.uploads_dir / f"{job_id}_{file.filename}"
-    dest.write_bytes(data)
+    # Stable, path-safe storage key so the same object can be found
+    # regardless of whether the backend is LocalStorage or S3Storage.
+    safe_name = (file.filename or "upload").replace("/", "_")
+    storage_key = f"jobs/{job_id}/{safe_name}"
+
+    storage = get_storage()
+    await storage.put_bytes(
+        key=storage_key,
+        data=data,
+        content_type=file.content_type or "application/pdf",
+    )
 
     async with SessionLocal() as db:
         job = Job(
             id=job_id,
             status="queued",
             filename=file.filename or "upload",
-            file_path=str(dest),
+            storage_key=storage_key,
             mime_type=file.content_type,
             events=[],
         )
         db.add(job)
         await db.commit()
 
-    # Kick off the pipeline. BackgroundTasks runs within the same loop,
-    # which is fine for this dev round; a Celery/Arq worker would be a
-    # drop-in replacement for production scale.
-    background.add_task(run_pipeline, job_id, Path(dest), file.content_type or "application/pdf")
+    # BackgroundTasks runs in the same loop — fine for dev. For higher
+    # throughput (or to survive a restart mid-pipeline), swap to an Arq
+    # or Celery worker that consumes from a queue.
+    background.add_task(
+        run_pipeline,
+        job_id,
+        storage_key,
+        file.content_type or "application/pdf",
+    )
 
     return JobOut(
         job_id=job_id,
@@ -94,7 +108,6 @@ async def get_job(job_id: str) -> JobDetail:
         job = await db.get(Job, job_id)
         if not job:
             raise HTTPException(404, detail="Job not found")
-        # Avoid lazy-loading across async sessions — query explicitly.
         result = await db.execute(
             select(ClaimRow.id).where(ClaimRow.job_id == job_id)
         )

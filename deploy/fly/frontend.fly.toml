@@ -1,0 +1,41 @@
+# Fly.io config for the Next.js frontend.
+#
+# Deploy from repo root:
+#   fly launch --copy-config --config deploy/fly/frontend.fly.toml --no-deploy
+#   fly secrets set --app eob-copilot \
+#     NEXT_PUBLIC_BACKEND_URL=https://eob-copilot-backend.fly.dev
+#   fly deploy --config deploy/fly/frontend.fly.toml
+#
+# The frontend uses Next's built-in /api/* rewrite to proxy requests to
+# the backend, so the browser only ever talks to the frontend origin.
+# This keeps CORS simple and lets SSE work through the same domain.
+
+app = "eob-copilot"
+primary_region = "iad"
+
+[build]
+  dockerfile = "../../frontend/Dockerfile"
+  build-target = ""
+
+[env]
+  NODE_ENV = "production"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    path = "/"
+    protocol = "http"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+  cpus = 1

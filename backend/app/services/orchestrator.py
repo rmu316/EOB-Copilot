@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import traceback
 import uuid
-from pathlib import Path
 
 from app.core.config import get_settings
 from app.db.models import ClaimRow, Job
@@ -21,14 +20,16 @@ from app.services.extractor import extract_structured_eob
 from app.services.mapper import map_eob_to_claim
 from app.services.ocr import ocr_document
 from app.services.rag import RAGHit, get_rag
+from app.services.storage import get_storage
 from app.services.validator import validate_claim
 
 log = logging.getLogger(__name__)
 
 
-async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
+async def run_pipeline(job_id: str, storage_key: str, mime_type: str) -> None:
     bus = get_event_bus()
     rag = get_rag()
+    storage = get_storage()
     settings = get_settings()
 
     async def emit(stage, status, message, progress=0.0, detail=None):
@@ -41,7 +42,6 @@ async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
             detail=detail,
         )
         await bus.publish(event)
-        # Persist the event to the job row as well.
         async with SessionLocal() as db:
             job = await db.get(Job, job_id)
             if job:
@@ -55,18 +55,21 @@ async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
 
     try:
         await emit("upload_received", "completed", "Upload received", 0.05,
-                   {"filename": file_path.name, "mime_type": mime_type})
+                   {"storage_key": storage_key, "mime_type": mime_type})
 
-        # --- Stage 1: OCR -----------------------------------------------
+        # --- Fetch bytes from storage ---------------------------------
+        file_bytes = await storage.get_bytes(storage_key)
+
+        # --- Stage 1: OCR ---------------------------------------------
         await emit("ocr", "started", f"Running OCR with {settings.ocr_model}", 0.10)
-        pages = await ocr_document(file_path, mime_type)
+        pages = await ocr_document(file_bytes, mime_type)
         await emit(
             "ocr", "completed",
             f"OCR produced {len(pages)} page(s)", 0.30,
             {"page_count": len(pages)},
         )
 
-        # --- Stage 2: RAG retrieval (pre-extraction) --------------------
+        # --- Stage 2: RAG retrieval (pre-extraction) ------------------
         await emit("rag_retrieval", "started",
                    "Retrieving learned parsing context from Pinecone", 0.32)
         query_text = "\n\n".join(p.text for p in pages)[:6000]
@@ -81,7 +84,7 @@ async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
             {"hit_ids": [h.id for h in parse_hits]},
         )
 
-        # --- Stage 3: Structured extraction -----------------------------
+        # --- Stage 3: Structured extraction ---------------------------
         await emit("structured_extraction", "started",
                    f"Extracting structured EOB with {settings.extraction_model}", 0.45)
         parsed_eob, extraction_citations = await extract_structured_eob(
@@ -98,7 +101,7 @@ async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
             },
         )
 
-        # --- Stage 4: Mapping to claim ----------------------------------
+        # --- Stage 4: Mapping to claim --------------------------------
         await emit("mapping", "started",
                    f"Generating CMS-1500 draft with {settings.mapping_model}", 0.65)
         claim_id = f"claim_{uuid.uuid4().hex[:10]}"
@@ -115,7 +118,7 @@ async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
             {"claim_id": claim_id},
         )
 
-        # --- Stage 5: Validation ---------------------------------------
+        # --- Stage 5: Validation --------------------------------------
         await emit("validation", "started",
                    "Running deterministic + LLM validation", 0.82)
         payer_hits = await rag.retrieve_validation_rules(
@@ -135,7 +138,7 @@ async def run_pipeline(job_id: str, file_path: Path, mime_type: str) -> None:
             },
         )
 
-        # --- Stage 6: Persist ------------------------------------------
+        # --- Stage 6: Persist -----------------------------------------
         async with SessionLocal() as db:
             row = ClaimRow(
                 id=claim_id,

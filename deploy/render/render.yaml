@@ -1,0 +1,91 @@
+# Render.com Blueprint for EOB Copilot.
+#
+# Usage: from the Render dashboard, "New > Blueprint" and point at this
+# repo. Render reads this file and creates the backend web service, the
+# frontend web service, and a Postgres database.
+#
+# After the services come up, open each service's dashboard and set the
+# non-secret env vars + secrets that aren't marked `generateValue`:
+#   Backend   : ANTHROPIC_API_KEY, OPENAI_API_KEY, PINECONE_API_KEY,
+#               STORAGE_BACKEND=s3, S3_BUCKET, S3_REGION,
+#               S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY
+#   Frontend  : NEXT_PUBLIC_BACKEND_URL = <backend service URL>
+
+databases:
+  - name: eob-copilot-db
+    plan: starter
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: eob-copilot-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: starter
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_FORMAT
+        value: json
+      - key: DATABASE_URL
+        fromDatabase:
+          name: eob-copilot-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        sync: false   # set to the public frontend URL after first deploy
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: PINECONE_INDEX_NAME
+        value: eob-copilot
+      - key: PINECONE_CLOUD
+        value: aws
+      - key: PINECONE_REGION
+        value: us-east-1
+      - key: OCR_MODEL
+        value: claude-opus-4-6
+      - key: EXTRACTION_MODEL
+        value: claude-sonnet-4-6
+      - key: MAPPING_MODEL
+        value: claude-opus-4-6
+      - key: VALIDATION_MODEL
+        value: claude-opus-4-6
+      - key: EMBEDDING_MODEL
+        value: text-embedding-3-large
+      - key: EMBEDDING_DIMENSIONS
+        value: "1536"
+      - key: STORAGE_BACKEND
+        sync: false   # "local" for demo, "s3" for production
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+
+  - type: web
+    name: eob-copilot-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    plan: starter
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_BACKEND_URL
+        fromService:
+          type: web
+          name: eob-copilot-backend
+          property: host

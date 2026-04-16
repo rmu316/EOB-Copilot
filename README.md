@@ -153,6 +153,23 @@ Open <http://localhost:3000>.
 docker compose up --build
 ```
 
+### 4. Deploy to the cloud
+
+See [`deploy/DEPLOY.md`](deploy/DEPLOY.md) for step-by-step guides for:
+
+ * **Fly.io** (primary) — Docker-native, managed Postgres, global SSE.
+ * **Render.com** — simplest Blueprint deploy (`deploy/render/render.yaml`).
+ * **Self-host** via docker-compose + Caddy for TLS.
+
+The backend supports S3-compatible storage for durable uploaded-EOB
+persistence (`STORAGE_BACKEND=s3`), Postgres via `DATABASE_URL`, JSON
+structured logs via `LOG_FORMAT=json`, and `/api/health` + `/api/ready`
+probes for load balancers.
+
+> **HIPAA / PHI:** do not send real patient data to any hosted
+> environment without a BAA with the cloud provider, Anthropic, OpenAI,
+> and Pinecone — see the notes at the bottom of `DEPLOY.md`.
+
 ---
 
 ## API surface
